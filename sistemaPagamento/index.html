@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Controle de Alteração Salarial</title>
+  <link rel="icon" href="icone.ico" sizes="any">
+  <link rel="apple-touch-icon" href="icone.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- Tela de login (aparece quando não há sessão) -->
+  <section id="login" hidden>
+    <div class="fundo-login" aria-hidden="true"></div>
+    <form id="fLogin">
+      <img class="logo-grande" src="icone.png" alt="">
+      <h2>Controle Salarial</h2>
+      <input id="email" type="email" placeholder="E-mail" autocomplete="username" required>
+      <div class="campo-senha">
+        <input id="senha" type="password" placeholder="Senha" autocomplete="current-password" required>
+        <button type="button" id="verSenha" title="Mostrar senha" aria-label="Mostrar senha"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button>
+      </div>
+      <label class="salvar-email"><input type="checkbox" id="salvarEmail"> Salvar meu e-mail neste computador</label>
+      <button id="entrar" class="primario">Entrar</button>
+      <p id="erroLogin"></p>
+    </form>
+  </section>
+
+  <!-- Tela principal (aparece depois do login) -->
+  <main id="app" hidden>
+    <header>
+      <h1><img class="logo" src="icone.png" alt=""> Controle Salarial</h1>
+      <button id="addRow" class="primario so-salarios">+ Funcionário</button>
+      <button id="addYear" class="so-salarios">+ Ano</button>
+      <button id="addCol" class="so-salarios">+ Coluna</button>
+      <button id="addFz" class="so-salarios">+ Fazenda</button>
+      <span class="menu-exportar so-salarios">
+        <button id="exportar" aria-haspopup="menu" aria-expanded="false">Exportar ▾</button>
+        <span id="menuExportar" role="menu" hidden>
+          <button data-exportar="csv" role="menuitem">CSV</button>
+          <button data-exportar="xlsx" role="menuitem">Excel (.xlsx)</button>
+          <button data-exportar="pdf" role="menuitem">PDF</button>
+        </span>
+      </span>
+      <button id="refresh" title="Recarregar os dados do banco">Atualizar</button>
+      <button id="sair">Sair</button>
+      <span id="status"></span>
+    </header>
+
+    <!-- Abas: a de usuários só aparece para o master -->
+    <nav id="abas">
+      <button id="abaBtnSalarios" class="aba ativa">Salários</button>
+      <button id="abaBtnUsuarios" class="aba" hidden>Usuários</button>
+      <span id="quemSou"></span>
+    </nav>
+
+    <section id="abaSalarios">
+      <!-- Resumo do ano e do filtro selecionados (calculado no app.js) -->
+      <section id="cards">
+        <div class="card"><span>Funcionários</span><b id="cFunc">0</b></div>
+        <div class="card"><span>Soma do salário final</span><b id="cSoma">—</b></div>
+        <div class="card"><span>Média do salário final</span><b id="cMedia">—</b></div>
+        <div class="card aviso"><span>Sem salário final lançado</span><b id="cFalta">0</b></div>
+      </section>
+
+      <!-- Filtros: ano exibido, fazenda e busca -->
+      <div class="bar">
+        Ano: <select id="ano"></select>
+        <select id="fz"></select>
+        <input id="q" placeholder="Buscar nome, matrícula ou função" size="34">
+        <label class="check"><input type="checkbox" id="mostrarInativos"> Mostrar inativos</label>
+        <span id="n"></span>
+      </div>
+
+      <!-- Tabela montada pelo app.js (tfoot = totais por coluna) -->
+      <div id="wrap"><table id="tabela"><thead></thead><tbody></tbody><tfoot></tfoot></table></div>
+    </section>
+
+    <!-- Cadastro de usuários: só o master (administrador@gcv.com) vê e usa -->
+    <section id="abaUsuarios" hidden>
+      <div class="painel">
+        <h2>Novo usuário</h2>
+        <form id="fUsuario">
+          <input id="uNome" placeholder="Nome" required>
+          <input id="uEmail" type="email" placeholder="E-mail" required>
+          <input id="uSenha" type="password" placeholder="Senha temporária (mín. 8 caracteres)" minlength="8" required>
+          <button class="primario">Cadastrar usuário</button>
+        </form>
+        <p class="dica">Só o master cadastra e inativa usuários. Usuário inativado não consegue entrar,
+           mas o cadastro dele continua no banco — nada é excluído.</p>
+        <p id="erroUsuario"></p>
+      </div>
+      <div class="painel">
+        <h2>Usuários cadastrados</h2>
+        <div id="wrapUsuarios"><table id="tabelaUsuarios">
+          <thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Status</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+      </div>
+    </section>
+
+    <!-- Formulário de funcionário: novo lançamento ou edição (duplo clique na linha) -->
+    <dialog id="dlgFuncionario">
+      <form id="fFuncionario">
+        <h2 id="tituloFuncionario">Novo funcionário</h2>
+        <div class="grade-form">
+          <label>Fazenda <select id="ffFazenda" required></select></label>
+          <label>Matrícula <input id="ffMatricula"></label>
+          <label class="larga">Nome <input id="ffNome" required></label>
+          <label>Função <input id="ffFuncao"></label>
+          <label>Admissão <input id="ffAdmissao" type="date"></label>
+        </div>
+        <h3 id="tituloValores">Valores</h3>
+        <div class="grade-form" id="camposValores"></div>
+        <p class="final-form">Salário final (calculado): <b id="ffFinal">—</b></p>
+        <div class="acoes-form">
+          <button type="button" id="ffInativar" class="perigo" hidden>Inativar funcionário</button>
+          <span class="espaco"></span>
+          <button type="button" id="ffCancelar">Cancelar</button>
+          <button id="ffSalvar" class="primario">Salvar</button>
+        </div>
+      </form>
+    </dialog>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+  <script src="app.js"></script>
+  <!-- Créditos: clique para solicitar serviço por e-mail -->
+  <footer id="rodape">
+    <a class="rodape-credito" href="mailto:admfrotagcv@gmail.com?subject=Solicita%C3%A7%C3%A3o%20de%20servi%C3%A7o" title="Solicitar serviço por e-mail">
+      <img src="logo-felix.png" alt="FO — Félix Oliveira Dev">
+      <span>Desenvolvido por <b>Félix Oliveira</b> · DEV</span>
+    </a>
+  </footer>
+<!-- Carregamento ao entrar: a logo FO se montando como circuito -->
+    <div id="carregando" role="status" aria-label="Entrando no sistema">
+      <div class="logo-montando" aria-hidden="true">
+        <span class="fatia f1"></span><span class="fatia f2"></span><span class="fatia f3"></span>
+        <svg class="trilhas" viewBox="0 0 220 130" fill="none" aria-hidden="true">
+          <path d="M6 118 H70 L92 96 H150" />
+          <path d="M214 12 H150 L128 34 H70" />
+          <circle cx="6" cy="118" r="3.5"/><circle cx="214" cy="12" r="3.5"/>
+        </svg>
+      </div>
+      <p><span id="carregandoTexto">Carregando</span><span class="pontos"><span>.</span><span>.</span><span>.</span></span></p>
+      <div class="barra-carregando"><span></span></div>
+    </div>
+</body>
+</html>
