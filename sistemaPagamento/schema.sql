@@ -166,6 +166,9 @@ revoke delete on fazendas, tipos, funcionarios, valores, perfis from authenticat
 grant select, insert, update on fazendas, tipos, funcionarios, valores to authenticated;
 grant select on perfis to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
+-- A Edge Function "usuarios" roda como service_role:
+grant select, insert, update on fazendas, tipos, funcionarios, valores, perfis to service_role;
+grant usage, select on all sequences in schema public to service_role;
 
 -- ---------------------------------------------------------------------
 -- 5. Trava extra: DELETE proibido nessas tabelas, venha de onde vier

@@ -12,7 +12,7 @@
 //   { acao: "reativar", id }   // perfil ativo=true  + login liberado
 // Nada é excluído.
 // =====================================================================
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2";
 
 const MASTER_EMAIL = "administrador@gcv.com";
 const cors = {
@@ -34,9 +34,12 @@ Deno.serve(async (req) => {
     try { const o = JSON.parse(Deno.env.get(json) ?? "{}"); return o.default ?? Object.values(o)[0]; }
     catch { return Deno.env.get(legada); }
   };
-  const anon = chave("SUPABASE_PUBLISHABLE_KEYS", "SUPABASE_ANON_KEY");
-  const service = chave("SUPABASE_SECRET_KEYS", "SUPABASE_SERVICE_ROLE_KEY");
-  const admin = createClient(url, service);
+  // Prefere as chaves legadas (JWT) enquanto existirem: as novas
+  // (sb_publishable_/sb_secret_) não são JWT e versões antigas do
+  // cliente as mandavam como Bearer, quebrando a consulta do perfil.
+  const anon = Deno.env.get("SUPABASE_ANON_KEY") ?? chave("SUPABASE_PUBLISHABLE_KEYS", "SUPABASE_ANON_KEY");
+  const service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? chave("SUPABASE_SECRET_KEYS", "SUPABASE_SERVICE_ROLE_KEY");
+  const admin = createClient(url, service, { auth: { persistSession: false } });
 
   // Quem está chamando?
   const auth = req.headers.get("Authorization") ?? "";
@@ -45,7 +48,8 @@ Deno.serve(async (req) => {
   if (erroUser || !user) return json({ erro: "Sessão inválida. Entre de novo." }, 401);
 
   // Só o master ativo pode gerenciar usuários
-  const { data: perfil } = await admin.from("perfis").select("*").eq("id", user.id).maybeSingle();
+  const { data: perfil, error: erroPerfil } = await admin.from("perfis").select("*").eq("id", user.id).maybeSingle();
+  if (erroPerfil) return json({ erro: "Erro ao conferir seu perfil: " + erroPerfil.message }, 500);
   if (!perfil?.ativo || perfil.papel !== "master" || String(perfil.email).toLowerCase() !== MASTER_EMAIL) {
     return json({ erro: "Só o master pode cadastrar e inativar usuários." }, 403);
   }

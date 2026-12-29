@@ -355,6 +355,173 @@ async function exportarPdf() {
   doc.save(nomeArquivo('pdf'));
 }
 
+/* ---------- 7b. Modelo editável: gerar, alterar no Excel e importar em lote ---------- */
+const semAcento = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+
+// Gera o modelo com os funcionários do filtro/ano atual, já com ID para
+// a importação saber exatamente quem é quem. Salário final vai só para
+// conferência (é calculado e ignorado na volta).
+async function exportarModelo() {
+  await carregarScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js');
+  const tipos = D.tipos.filter(t => t.ativo && t.nome !== TIPO_FINAL);
+  const linhas = visiveis().filter(r => r.ativo !== false);
+  const cabecalho = ['ID', 'Fazenda', 'Matrícula', 'Nome', 'Função', 'Admissão',
+    ...tipos.map(t => t.nome), 'Salário final (calculado)'];
+  const dados = linhas.map(r => [r.id, r.fazenda ?? '', r.matricula ?? '', r.nome ?? '', r.funcao ?? '',
+    r.admissao ? r.admissao.split('-').reverse().join('/') : '',
+    ...tipos.map(t => r.v[`${ano()}|${t.nome}`] ?? null), salarioFinal(r)]);
+  const ws = XLSX.utils.aoa_to_sheet([cabecalho, ...dados]);
+  ws['!cols'] = cabecalho.map((_, i) => ({ wch: [8, 20, 12, 34, 24, 12][i] ?? 17 }));
+  ws['!freeze'] = { xSplit: 0, ySplit: 1 };
+  ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: dados.length, c: cabecalho.length - 1 } }) };
+  for (let r = 1; r <= dados.length; r++)
+    for (let c = 6; c < cabecalho.length; c++) {
+      const cel = ws[XLSX.utils.encode_cell({ r, c })];
+      if (cel && typeof cel.v === 'number') cel.z = '"R$" #,##0.00';
+    }
+  const instrucoes = XLSX.utils.aoa_to_sheet([
+    ['Modelo de alteração em lote — Controle Salarial'],
+    [`Ano dos valores: ${ano()}. Importe de volta com o ano ${ano()} selecionado no sistema.`],
+    [''],
+    ['Como usar:'],
+    ['1. Altere os dados e valores na aba Funcionários.'],
+    ['2. NÃO altere a coluna ID: é ela que identifica cada funcionário.'],
+    ['3. Linha nova sem ID cria um funcionário novo (nome e fazenda obrigatórios).'],
+    ['4. Apagar uma linha NÃO inativa o funcionário. Para inativar, use o formulário no sistema.'],
+    ['5. Valor em branco apaga (inativa) aquele valor no ano.'],
+    ['6. Salário final é calculado pelo sistema e ignorado na importação.'],
+    ['7. Fazenda precisa ser uma já cadastrada, escrita igual.'],
+    ['8. Antes de gravar, o sistema mostra a conferência: quantos alteram, quantos entram e os erros.'],
+  ]);
+  instrucoes['!cols'] = [{ wch: 110 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Funcionários');
+  XLSX.utils.book_append_sheet(wb, instrucoes, 'Instruções');
+  XLSX.writeFile(wb, `modelo_controle_salarial_${ano()}.xlsx`);
+}
+
+// Monta o plano de importação a partir das linhas da planilha (objetos
+// por título de coluna). Não grava nada: só separa atualizar/criar/erros.
+function planoImportacao(linhas) {
+  // Só mexe nas colunas que vieram na planilha: coluna apagada do
+  // modelo não apaga os valores de ninguém.
+  const colunas = new Set(linhas.flatMap(l => Object.keys(l).map(semAcento)));
+  const tipos = D.tipos.filter(t => t.ativo && t.nome !== TIPO_FINAL && colunas.has(semAcento(t.nome))).map(t => t.nome);
+  const fazendaPorNome = new Map(D.fazendas.map(f => [semAcento(f.nome), f]));
+  const porId = new Map(D.funcionarios.map(r => [String(r.id), r]));
+  const plano = { atualizar: [], criar: [], erros: [] };
+  const idsVistos = new Set();
+
+  linhas.forEach((linha, i) => {
+    const n = i + 2; // linha na planilha (1 é o cabeçalho)
+    const pegar = (...nomes) => {
+      for (const nome of nomes) {
+        const chave = Object.keys(linha).find(k => semAcento(k) === semAcento(nome));
+        if (chave !== undefined && linha[chave] !== undefined) return linha[chave];
+      }
+      return '';
+    };
+    const nome = String(pegar('Nome') ?? '').trim();
+    const fazenda = fazendaPorNome.get(semAcento(pegar('Fazenda')));
+    if (!nome && !String(pegar('ID') ?? '').trim() && !String(pegar('Fazenda') ?? '').trim()) return; // linha vazia
+    if (!nome) return plano.erros.push(`Linha ${n}: nome em branco.`);
+    if (!fazenda) return plano.erros.push(`Linha ${n}: fazenda "${pegar('Fazenda')}" não cadastrada.`);
+
+    let admissao = pegar('Admissão');
+    if (admissao instanceof Date) admissao = admissao.toISOString().slice(0, 10);
+    else {
+      admissao = String(admissao ?? '').trim();
+      const br = admissao.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+      if (br) admissao = `${br[3]}-${br[2].padStart(2, '0')}-${br[1].padStart(2, '0')}`;
+      else if (admissao && !/^\d{4}-\d{2}-\d{2}$/.test(admissao))
+        return plano.erros.push(`Linha ${n}: admissão inválida "${admissao}" (use dd/mm/aaaa).`);
+    }
+
+    const valores = [];
+    for (const tipo of tipos) {
+      const bruto = pegar(tipo);
+      if (bruto === '' || bruto == null) valores.push({ tipo, valor: null });
+      else {
+        const v = typeof bruto === 'number' ? bruto : num(String(bruto));
+        if (v === null) return plano.erros.push(`Linha ${n}: valor inválido em "${tipo}".`);
+        valores.push({ tipo, valor: v });
+      }
+    }
+
+    const item = {
+      dados: {
+        fazenda_id: fazenda.id,
+        matricula: String(pegar('Matrícula') ?? '').trim() || null,
+        nome,
+        funcao: String(pegar('Função') ?? '').trim() || null,
+        admissao: admissao || null,
+      },
+      valores,
+    };
+    const id = String(pegar('ID') ?? '').trim();
+    if (!id) return plano.criar.push(item);
+    if (!porId.has(id)) return plano.erros.push(`Linha ${n}: ID ${id} não existe no sistema.`);
+    if (idsVistos.has(id)) return plano.erros.push(`Linha ${n}: ID ${id} repetido na planilha.`);
+    idsVistos.add(id);
+    plano.atualizar.push({ id: porId.get(id).id, ...item });
+  });
+  return plano;
+}
+
+let planoPendente = null;
+async function lerModelo(arquivo) {
+  await carregarScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js');
+  const wb = XLSX.read(await arquivo.arrayBuffer(), { cellDates: true });
+  const aba = wb.Sheets['Funcionários'] ?? wb.Sheets[wb.SheetNames[0]];
+  const linhas = XLSX.utils.sheet_to_json(aba, { defval: '' });
+  planoPendente = planoImportacao(linhas);
+  const { atualizar, criar, erros } = planoPendente;
+  $('#resumoImportacao').textContent =
+    `Ano ${ano()}: ${atualizar.length} funcionário(s) serão alterados, ${criar.length} novo(s) serão criados` +
+    (erros.length ? ` e ${erros.length} linha(s) têm erro e serão ignoradas.` : '.');
+  $('#errosImportacao').innerHTML = erros.map(e => `<li>${esc(e)}</li>`).join('');
+  $('#impConfirmar').disabled = !atualizar.length && !criar.length;
+  $('#dlgImportar').showModal();
+}
+
+$('#arquivoModelo').addEventListener('change', async e => {
+  const arquivo = e.target.files[0];
+  e.target.value = '';
+  if (arquivo) { try { await lerModelo(arquivo); } catch (err) { alert('Não consegui ler o modelo: ' + err.message); } }
+});
+$('#impCancelar').onclick = () => { planoPendente = null; $('#dlgImportar').close(); };
+$('#impConfirmar').onclick = seguro(async () => {
+  if (!planoPendente) return;
+  const { atualizar, criar } = planoPendente;
+  const falhas = [];
+  const gravarValores = async (id, valores) => {
+    const gravar = valores.filter(v => v.valor !== null);
+    if (gravar.length) ok(await db.from('valores').upsert(
+      gravar.map(v => ({ funcionario_id: id, ano: ano(), tipo: v.tipo, valor: v.valor, ativo: true })),
+      { onConflict: 'funcionario_id,ano,tipo' }));
+    const limpar = valores.filter(v => v.valor === null).map(v => v.tipo);
+    if (limpar.length) ok(await db.from('valores').update({ ativo: false })
+      .eq('funcionario_id', id).eq('ano', ano()).in('tipo', limpar));
+  };
+  for (const item of atualizar) {
+    try {
+      ok(await db.from('funcionarios').update(item.dados).eq('id', item.id));
+      await gravarValores(item.id, item.valores);
+    } catch (err) { falhas.push(`${item.dados.nome}: ${err.message}`); }
+  }
+  for (const item of criar) {
+    try {
+      const novo = ok(await db.from('funcionarios').insert({ ...item.dados, ativo: true }).select('id'))[0];
+      await gravarValores(novo.id, item.valores);
+    } catch (err) { falhas.push(`${item.dados.nome}: ${err.message}`); }
+  }
+  planoPendente = null;
+  $('#dlgImportar').close();
+  await carregar();
+  alert(`Importação concluída: ${atualizar.length} alterado(s), ${criar.length} criado(s)` +
+    (falhas.length ? `.\nFalhas:\n${falhas.join('\n')}` : '.'));
+});
+
 const menuExportar = $('#menuExportar');
 const fecharMenu = () => { menuExportar.hidden = true; $('#exportar').setAttribute('aria-expanded', 'false'); };
 $('#exportar').onclick = e => {
@@ -370,6 +537,8 @@ menuExportar.addEventListener('click', async e => {
   try {
     if (formato === 'csv') exportarCsv();
     else if (formato === 'xlsx') await exportarXlsx();
+    else if (formato === 'modelo') await exportarModelo();
+    else if (formato === 'importar') $('#arquivoModelo').click();
     else await exportarPdf();
   } catch (err) { alert(err.message); }
 });

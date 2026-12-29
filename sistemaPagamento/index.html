@@ -41,6 +41,8 @@
           <button data-exportar="csv" role="menuitem">CSV</button>
           <button data-exportar="xlsx" role="menuitem">Excel (.xlsx)</button>
           <button data-exportar="pdf" role="menuitem">PDF</button>
+          <button data-exportar="modelo" role="menuitem">Modelo (.xlsx editável)</button>
+          <button data-exportar="importar" role="menuitem">Importar modelo…</button>
         </span>
       </span>
       <button id="refresh" title="Recarregar os dados do banco">Atualizar</button>
@@ -99,6 +101,20 @@
         </table></div>
       </div>
     </section>
+
+    <input type="file" id="arquivoModelo" accept=".xlsx" hidden>
+
+    <!-- Conferência antes de importar o modelo -->
+    <dialog id="dlgImportar">
+      <h2>Importar modelo</h2>
+      <p id="resumoImportacao"></p>
+      <ul id="errosImportacao"></ul>
+      <div class="acoes-form">
+        <span class="espaco"></span>
+        <button type="button" id="impCancelar">Cancelar</button>
+        <button type="button" id="impConfirmar" class="primario">Confirmar importação</button>
+      </div>
+    </dialog>
 
     <!-- Formulário de funcionário: novo lançamento ou edição (duplo clique na linha) -->
     <dialog id="dlgFuncionario">
